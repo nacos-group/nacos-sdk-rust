@@ -296,12 +296,13 @@ impl NacosNamingService {
 
     /// The cached hosts for `key`, gated by the caller's subscription check.
     ///
-    /// The outer [`Option`] reports whether a cache entry exists; the inner one
-    /// mirrors [`ServiceInfo::hosts`].
-    fn cached_hosts(&self, key: &str) -> Option<Option<Arc<Vec<ServiceInstance>>>> {
+    /// The emitter rejects `hosts: None` before cache insertion, so such an
+    /// entry can only come from disk or an external writer and is not a usable
+    /// snapshot. A valid empty snapshot is `Some(Arc::new(vec![]))`.
+    fn cached_hosts(&self, key: &str) -> Option<Arc<Vec<ServiceInstance>>> {
         self.naming_cache
             .get(key)
-            .map(|cached| cached.hosts.clone())
+            .and_then(|cached| cached.hosts.clone())
     }
 
     fn instance_request<R, F>(
@@ -380,7 +381,10 @@ impl NacosNamingService {
     /// cluster narrowing.
     ///
     /// The selecting APIs apply the cluster and health predicates in one pass
-    /// over this list, so the instances are cloned at most once.
+    /// over this list, so the instances are cloned at most once. When a
+    /// subscription is required and no cached snapshot is available, the
+    /// subscription error is returned instead of being converted to an empty
+    /// list.
     async fn fetch_all_instances(
         &self,
         service_name: String,
@@ -408,11 +412,10 @@ impl NacosNamingService {
                     info!("get_all_instances returned cached service_info, group_key={key}");
                     hosts
                 }
-                _ => self
-                    .ensure_subscribed(service_name, Some(group_name))
-                    .await
-                    .ok()
-                    .flatten(),
+                _ => {
+                    self.ensure_subscribed(service_name, Some(group_name))
+                        .await?
+                }
             }
         } else {
             let request = ServiceQueryRequest {
@@ -429,9 +432,9 @@ impl NacosNamingService {
                 .request_to_server::<ServiceQueryRequest, QueryServiceResponse>(request)
                 .await?;
             crate::common::error::handle_response(&response)?;
-            response.service_info.hosts
+            response.service_info.hosts.unwrap_or_default()
         };
-        Ok(hosts.unwrap_or_default())
+        Ok(hosts)
     }
 
     #[instrument(fields(client_id = &self.client_id, group = group_name), skip_all)]
@@ -529,12 +532,13 @@ impl NacosNamingService {
     ///
     /// Listeners are registered by the public `subscribe` entry point before
     /// this is called; the returned instance set is the cached revision when
-    /// one is available.
+    /// one is available. Subscription errors are returned when no cached
+    /// snapshot can be used.
     async fn ensure_subscribed(
         &self,
         service_name: String,
         group_name: Option<String>,
-    ) -> Result<Option<Arc<Vec<ServiceInstance>>>> {
+    ) -> Result<Arc<Vec<ServiceInstance>>> {
         let group_name = normalize_group_name(group_name);
         // The cache is keyed by service and group only, never by cluster:
         // the Java client stores the full instance set and narrows it down
@@ -588,7 +592,7 @@ impl NacosNamingService {
 
             // Spawn the actual server request in the background to avoid blocking.
             // The redo task will automatically retry if the server is unavailable.
-            // The initial response data will come from cache (if available) or be empty.
+            // The initial response data comes from the cached snapshot.
             let remote_client = self.remote_client.clone();
             executor::spawn(async move {
                 let response = remote_client
@@ -625,15 +629,28 @@ impl NacosNamingService {
                 crate::common::error::handle_response(&response)?;
                 debug!("subscribe the {response:?}");
                 redo_task.frozen();
-                response.service_info.hosts
+                response.service_info.hosts.unwrap_or_default()
             }
-            Err(e) => {
-                warn!("subscribe failed, will use the local cache. fail message: {e}");
-                match self.cached_hosts(&key) {
-                    Some(hosts) => hosts,
-                    None => return Err(e),
+            Err(e) => match self.cached_hosts(&key) {
+                Some(hosts) => {
+                    warn!(
+                        namespace = %self.namespace,
+                        group_key = %key,
+                        error = %e,
+                        "subscribe failed, using cached service_info"
+                    );
+                    hosts
                 }
-            }
+                None => {
+                    warn!(
+                        namespace = %self.namespace,
+                        group_key = %key,
+                        error = %e,
+                        "subscribe failed and no cached service_info is available"
+                    );
+                    return Err(e);
+                }
+            },
         };
 
         Ok(response)

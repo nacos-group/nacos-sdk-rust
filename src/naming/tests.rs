@@ -292,7 +292,7 @@ async fn test_subscribe_fail_fast_returns_cached_hosts() {
         .await
         .expect("cached hosts should be returned");
 
-    assert_eq!(result, Some(hosts));
+    assert_eq!(result, hosts);
     service
         .service_info_updater
         .stop_update("svc".to_string(), "group".to_string())
@@ -307,6 +307,114 @@ async fn test_subscribe_fail_fast_returns_error_without_cache() {
         .ensure_subscribed("svc".to_string(), Some("group".to_string()))
         .await
         .expect_err("missing cache should preserve the send error");
+
+    assert!(matches!(error, Error::ConnectionUnavailable));
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_get_all_instances_returns_error_without_cache_when_unavailable() {
+    let service = test_naming_service(unavailable_connection(), None).await;
+
+    let error = service
+        .get_all_instances("svc".to_string(), Some("group".to_string()), vec![], true)
+        .await
+        .expect_err("an unavailable connection without cache must not become an empty list");
+
+    assert!(matches!(error, Error::ConnectionUnavailable));
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_get_all_instances_returns_cached_hosts_when_unavailable() {
+    let (hosts, cached) = cached_service_info();
+    let service = test_naming_service(unavailable_connection(), Some(cached)).await;
+
+    let result = service
+        .get_all_instances("svc".to_string(), Some("group".to_string()), vec![], true)
+        .await
+        .expect("cached hosts should be returned while the connection is unavailable");
+
+    assert_eq!(result, hosts);
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_get_all_instances_returns_empty_on_successful_missing_hosts() {
+    let mut connection = MockConnection::new();
+    connection
+        .expect_send_request()
+        .withf(
+            |_: &crate::nacos_proto::v2::Payload, policy: &AvailabilityPolicy| {
+                *policy == AvailabilityPolicy::FailFast
+            },
+        )
+        .returning(|_, _| {
+            let mut response = SubscribeServiceResponse::ok();
+            response.service_info.hosts = None;
+            crate::common::remote::grpc::message::GrpcMessageBuilder::new(response)
+                .build()
+                .into_payload()
+        });
+    let service = test_naming_service(connection, None).await;
+
+    let result = service
+        .get_all_instances("svc".to_string(), Some("group".to_string()), vec![], true)
+        .await
+        .expect("a successful response without hosts should remain an empty list");
+
+    assert!(result.is_empty());
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_get_all_instances_returns_cached_empty_snapshot_when_unavailable() {
+    let cached = ServiceInfo {
+        name: "svc".to_string(),
+        group_name: "group".to_string(),
+        hosts: Some(Arc::new(vec![])),
+        ..Default::default()
+    };
+    let service = test_naming_service(unavailable_connection(), Some(cached)).await;
+
+    let result = service
+        .get_all_instances("svc".to_string(), Some("group".to_string()), vec![], true)
+        .await
+        .expect("a cached empty snapshot should be returned while the connection is unavailable");
+
+    assert!(result.is_empty());
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_get_all_instances_rejects_unusable_cached_snapshot_when_unavailable() {
+    let cached = ServiceInfo {
+        name: "svc".to_string(),
+        group_name: "group".to_string(),
+        hosts: None,
+        ..Default::default()
+    };
+    let service = test_naming_service(unavailable_connection(), Some(cached)).await;
+
+    let error = service
+        .get_all_instances("svc".to_string(), Some("group".to_string()), vec![], true)
+        .await
+        .expect_err("a cached snapshot without hosts must not become an empty list");
 
     assert!(matches!(error, Error::ConnectionUnavailable));
     service
@@ -343,7 +451,7 @@ async fn test_cached_subscribe_background_request_fails_fast() {
         .ensure_subscribed("svc".to_string(), Some("group".to_string()))
         .await
         .expect("already-subscribed call should return cached hosts");
-    assert_eq!(result, Some(hosts));
+    assert_eq!(result, hosts);
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(1), policy_rx.recv())
             .await

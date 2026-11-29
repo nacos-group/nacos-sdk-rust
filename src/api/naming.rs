@@ -185,6 +185,13 @@ impl NamingService {
     }
 
     /// Returns a shared snapshot of the instances; cloning the returned [`Arc`] is cheap.
+    ///
+    /// With `subscribe = true`, an active subscription's cached snapshot is
+    /// used immediately. During initial subscription, a cached snapshot is
+    /// used if the server request fails; if no cached snapshot exists, the
+    /// original subscription error is returned (for example,
+    /// [`crate::api::error::Error::ConnectionUnavailable`] when the connection
+    /// is not ready) instead of becoming an empty list.
     pub async fn get_all_instances(
         &self,
         service_name: impl Into<String>,
@@ -199,6 +206,13 @@ impl NamingService {
     }
 
     /// Returns a shared snapshot of the matching instances; cloning the returned [`Arc`] is cheap.
+    ///
+    /// With `subscribe = true`, an active subscription's cached snapshot is
+    /// used immediately. During initial subscription, a cached snapshot is
+    /// used if the server request fails; if no cached snapshot exists, the
+    /// original subscription error is returned (for example,
+    /// [`crate::api::error::Error::ConnectionUnavailable`] when the connection
+    /// is not ready) instead of becoming an empty list.
     pub async fn select_instances(
         &self,
         service_name: impl Into<String>,
@@ -214,6 +228,13 @@ impl NamingService {
     }
 
     /// Returns the chosen instance behind an [`Arc`]; cloning it is cheap.
+    ///
+    /// With `subscribe = true`, an active subscription's cached snapshot is
+    /// used immediately. During initial subscription, a cached snapshot is
+    /// used if the server request fails; if no cached snapshot exists, the
+    /// original subscription error is returned (for example,
+    /// [`crate::api::error::Error::ConnectionUnavailable`] when the connection
+    /// is not ready) instead of becoming an empty list.
     pub async fn select_one_healthy_instance(
         &self,
         service_name: impl Into<String>,
