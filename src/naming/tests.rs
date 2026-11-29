@@ -244,7 +244,7 @@ async fn test_naming_service(
     let service_info_updater = ServiceInfoUpdater::new(emitter, cache.clone(), grpc_client.clone());
 
     NacosNamingService {
-        nacos_grpc_client: grpc_client,
+        remote_client: grpc_client,
         namespace: "ns".to_string(),
         redo_task_executor,
         service_info_updater,
