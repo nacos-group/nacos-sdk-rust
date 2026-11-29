@@ -28,6 +28,19 @@ pub(crate) struct NacosGrpcClient {
 }
 
 impl NacosGrpcClient {
+    #[cfg(all(test, feature = "naming"))]
+    pub(crate) fn new_for_test(
+        app_name: String,
+        connection: Arc<dyn Connection>,
+        auth_plugin: Arc<dyn AuthPlugin>,
+    ) -> Self {
+        Self {
+            app_name,
+            connection,
+            auth_plugin,
+        }
+    }
+
     pub(crate) async fn send_request<Request, Response>(
         &self,
         request: Request,

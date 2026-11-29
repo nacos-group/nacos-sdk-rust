@@ -59,10 +59,6 @@ pub(crate) enum AvailabilityPolicy {
     WaitForReady,
     /// Skips readiness waiting and returns [`Error::ConnectionUnavailable`] unless already ready.
     /// Once ready, queueing and response waits keep the existing request semantics.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "internal opt-in for naming subscribe")
-    )]
     FailFast,
 }
 

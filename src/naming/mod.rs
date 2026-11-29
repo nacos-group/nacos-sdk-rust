@@ -28,6 +28,7 @@ use crate::common::cache::{Cache, CacheBuilder};
 use crate::common::executor;
 use crate::common::remote::grpc::NacosGrpcClient;
 use crate::common::remote::grpc::NacosGrpcClientBuilder;
+use crate::common::remote::grpc::connection::AvailabilityPolicy;
 use crate::common::remote::grpc::message::GrpcMessageData;
 use crate::common::remote::grpc::message::GrpcRequestMessage;
 use crate::common::remote::grpc::message::GrpcResponseMessage;
@@ -591,7 +592,10 @@ impl NacosNamingService {
             let remote_client = self.nacos_grpc_client.clone();
             executor::spawn(async move {
                 let response = remote_client
-                    .send_request::<SubscribeServiceRequest, SubscribeServiceResponse>(request)
+                    .send_request_with_policy::<SubscribeServiceRequest, SubscribeServiceResponse>(
+                        request,
+                        AvailabilityPolicy::FailFast,
+                    )
                     .await;
                 if let Ok(resp) = response
                     && crate::common::error::handle_response(&resp).is_ok()
@@ -610,7 +614,11 @@ impl NacosNamingService {
         // and it is the whole point of `naming_load_cache_at_start`: serving
         // the last known instances while the server is down.
         let response = match self
-            .request_to_server::<SubscribeServiceRequest, SubscribeServiceResponse>(request)
+            .nacos_grpc_client
+            .send_request_with_policy::<SubscribeServiceRequest, SubscribeServiceResponse>(
+                request,
+                AvailabilityPolicy::FailFast,
+            )
             .await
         {
             Ok(response) => {
