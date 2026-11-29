@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
+use super::super::AvailabilityPolicy;
 use super::super::Connection;
 use super::super::ConnectionHandle;
 use super::super::abilities::SUPPORT_PERSISTENT_INSTANCE_BY_GRPC;
@@ -309,7 +310,35 @@ async fn test_background_mode_returns_immediately_and_keeps_retrying() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn test_ready_connection_serves_requests_and_exposes_abilities() {
+async fn test_fail_fast_returns_unavailable_while_connecting() {
+    let (handle, _waiter) = ConnectionHandle::start_with(
+        "test".to_string(),
+        PendingConnector,
+        HandlerMap::new(),
+        test_settings(),
+        StartupMode::Background,
+        None,
+        None,
+        test_spawner(),
+    );
+    wait_for_state(&handle, ConnectionState::Connecting).await;
+
+    let result = tokio::time::timeout(
+        Duration::from_millis(1),
+        handle.send_request(Payload::default(), AvailabilityPolicy::FailFast),
+    )
+    .await
+    .expect("fail-fast must not wait for readiness");
+
+    assert!(
+        matches!(result, Err(Error::ConnectionUnavailable)),
+        "unexpected result: {result:?}"
+    );
+    drop(handle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_fail_fast_sends_when_ready_and_exposes_abilities() {
     let transport = Arc::new(ScriptedTransport::new(server_check_payload("c-1", true)));
     let business = GrpcMessageBuilder::new(
         crate::common::remote::grpc::message::response::HealthCheckResponse::default(),
@@ -339,9 +368,9 @@ async fn test_ready_connection_serves_requests_and_exposes_abilities() {
         Some(true)
     );
     let response = handle
-        .send_request(Payload::default())
+        .send_request(Payload::default(), AvailabilityPolicy::FailFast)
         .await
-        .expect("business response");
+        .expect("fail-fast request on a ready connection");
     assert_eq!(response, business);
     drop(handle);
 }
@@ -441,8 +470,11 @@ async fn test_inflight_request_fails_when_stream_closes() {
     waiter.wait().await.expect("ready");
 
     let request_handle = handle.clone();
-    let request =
-        tokio::spawn(async move { request_handle.send_request(Payload::default()).await });
+    let request = tokio::spawn(async move {
+        request_handle
+            .send_request(Payload::default(), AvailabilityPolicy::WaitForReady)
+            .await
+    });
     wait_until(|| transport.pending_calls.load(Ordering::SeqCst) > 0).await;
     transport.close_stream();
 
@@ -474,7 +506,9 @@ async fn test_abandoned_request_cancels_the_transport_call() {
 
     // No scripted unary response, so the transport call pends past the
     // caller's deadline.
-    let result = handle.send_request(Payload::default()).await;
+    let result = handle
+        .send_request(Payload::default(), AvailabilityPolicy::WaitForReady)
+        .await;
     assert!(
         matches!(&result, Err(Error::ClientUnhealthy(message)) if message == error_messages::REQUEST_TIMEOUT),
         "unexpected result: {result:?}"

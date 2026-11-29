@@ -52,6 +52,20 @@ pub(crate) enum ConnectionEvent {
     Unhealthy(Error),
 }
 
+/// Controls whether a request waits for the connection to become ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AvailabilityPolicy {
+    /// Waits for readiness within the request deadline.
+    WaitForReady,
+    /// Skips readiness waiting and returns [`Error::ConnectionUnavailable`] unless already ready.
+    /// Once ready, queueing and response waits keep the existing request semantics.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "internal opt-in for naming subscribe")
+    )]
+    FailFast,
+}
+
 #[async_trait]
 pub(crate) trait Transport: Send + Sync + 'static {
     async fn unary(&self, payload: Payload) -> Result<Payload, Error>;
@@ -220,7 +234,11 @@ fn spawn_listener(
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub(crate) trait Connection: Send + Sync {
-    async fn send_request(&self, request: Payload) -> Result<Payload, Error>;
+    async fn send_request(
+        &self,
+        request: Payload,
+        policy: AvailabilityPolicy,
+    ) -> Result<Payload, Error>;
 
     /// Reads the named ability from the current connection. Waits for a ready
     /// connection so the map comes from the completed handshake, not the
@@ -233,9 +251,20 @@ pub(crate) trait Connection: Send + Sync {
 
 #[async_trait]
 impl Connection for ConnectionHandle {
-    async fn send_request(&self, request: Payload) -> Result<Payload, Error> {
+    async fn send_request(
+        &self,
+        request: Payload,
+        policy: AvailabilityPolicy,
+    ) -> Result<Payload, Error> {
         let deadline = tokio::time::Instant::now() + self.inner.request_timeout;
-        self.wait_until_ready(deadline).await?;
+        match policy {
+            AvailabilityPolicy::WaitForReady => self.wait_until_ready(deadline).await?,
+            AvailabilityPolicy::FailFast => {
+                if !matches!(*self.inner.state.borrow(), ConnectionState::Ready { .. }) {
+                    return Err(Error::ConnectionUnavailable);
+                }
+            }
+        }
 
         let (reply, response) = oneshot::channel();
         tokio::time::timeout_at(

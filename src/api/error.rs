@@ -46,6 +46,10 @@ pub enum Error {
     #[error("remote client unhealthy failed: {0}")]
     ClientUnhealthy(String),
 
+    /// The connection is not ready and the request was configured to fail fast.
+    #[error("connection is not ready")]
+    ConnectionUnavailable,
+
     #[error("tonic grpc status error: {0}")]
     TonicGrpcStatus(#[from] tonic::Status),
 

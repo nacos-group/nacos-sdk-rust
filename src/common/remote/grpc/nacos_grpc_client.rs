@@ -11,7 +11,7 @@ use crate::common::remote::server_list::{PollingServerListService, ServerListPro
 
 use super::connection::supervisor::StartupMode;
 use super::connection::{
-    Connection, ConnectionHandle, ConnectionListener, ExecutorSpawner,
+    AvailabilityPolicy, Connection, ConnectionHandle, ConnectionListener, ExecutorSpawner,
     abilities::SUPPORT_PERSISTENT_INSTANCE_BY_GRPC,
 };
 use super::handlers::client_detection_request_handler::ClientDetectionRequestHandler;
@@ -28,10 +28,23 @@ pub(crate) struct NacosGrpcClient {
 }
 
 impl NacosGrpcClient {
-    #[instrument(skip_all)]
     pub(crate) async fn send_request<Request, Response>(
         &self,
+        request: Request,
+    ) -> Result<Response, Error>
+    where
+        Request: GrpcRequestMessage + 'static,
+        Response: GrpcResponseMessage + 'static,
+    {
+        self.send_request_with_policy(request, AvailabilityPolicy::WaitForReady)
+            .await
+    }
+
+    #[instrument(name = "send_request", skip_all)]
+    pub(crate) async fn send_request_with_policy<Request, Response>(
+        &self,
         mut request: Request,
+        policy: AvailabilityPolicy,
     ) -> Result<Response, Error>
     where
         Request: GrpcRequestMessage + 'static,
@@ -56,7 +69,7 @@ impl NacosGrpcClient {
 
         let grpc_response = self
             .connection
-            .send_request(grpc_request)
+            .send_request(grpc_request, policy)
             .in_current_span()
             .await?;
 
@@ -293,21 +306,17 @@ pub mod tests {
         let mut mock_connection = MockConnection::new();
         mock_connection
             .expect_send_request()
-            .with(function(|req: &crate::nacos_proto::v2::Payload| {
-                let app_name = &req
-                    .metadata
-                    .as_ref()
-                    .map(|data| {
-                        data.headers
-                            .get(APP_FIELD)
-                            .expect("APP field should exist in headers")
-                            .clone()
-                    })
-                    .expect("APP field extraction should not fail");
-
-                app_name.eq("test_app")
-            }))
-            .returning(|req| {
+            .withf(
+                |req: &crate::nacos_proto::v2::Payload, policy: &AvailabilityPolicy| {
+                    let app_name = req
+                        .metadata
+                        .as_ref()
+                        .and_then(|data| data.headers.get(APP_FIELD));
+                    *policy == AvailabilityPolicy::WaitForReady
+                        && app_name.map(String::as_str) == Some("test_app")
+                },
+            )
+            .returning(|req, _| {
                 let request = GrpcMessage::<HealthCheckRequest>::from_payload(req)
                     .expect("Payload should deserialize to HealthCheckRequest");
                 let request = request.into_body();
@@ -343,6 +352,49 @@ pub mod tests {
             response
                 .request_id
                 .expect("Response request ID should exist")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_send_request_with_policy_forwards_fail_fast() {
+        let request = HealthCheckRequest {
+            request_id: Some("test_policy_request_id".to_string()),
+            ..Default::default()
+        };
+
+        let mut mock_connection = MockConnection::new();
+        mock_connection
+            .expect_send_request()
+            .withf(
+                |_: &crate::nacos_proto::v2::Payload, policy: &AvailabilityPolicy| {
+                    *policy == AvailabilityPolicy::FailFast
+                },
+            )
+            .returning(|_, _| {
+                let response = HealthCheckResponse {
+                    request_id: Some("test_policy_request_id".to_string()),
+                    ..Default::default()
+                };
+                GrpcMessageBuilder::new(response).build().into_payload()
+            });
+
+        let nacos_grpc_client = NacosGrpcClient {
+            app_name: "test_app".to_string(),
+            connection: Arc::new(mock_connection),
+            auth_plugin: Arc::new(NoopAuthPlugin::default()),
+        };
+
+        let response = nacos_grpc_client
+            .send_request_with_policy::<HealthCheckRequest, HealthCheckResponse>(
+                request,
+                AvailabilityPolicy::FailFast,
+            )
+            .await
+            .expect("fail-fast policy should reach the connection");
+
+        assert_eq!(
+            response.request_id.as_deref(),
+            Some("test_policy_request_id")
         );
     }
 
