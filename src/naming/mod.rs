@@ -28,6 +28,7 @@ use crate::common::cache::{Cache, CacheBuilder};
 use crate::common::executor;
 use crate::common::remote::grpc::NacosGrpcClient;
 use crate::common::remote::grpc::NacosGrpcClientBuilder;
+use crate::common::remote::grpc::connection::AvailabilityPolicy;
 use crate::common::remote::grpc::message::GrpcMessageData;
 use crate::common::remote::grpc::message::GrpcRequestMessage;
 use crate::common::remote::grpc::message::GrpcResponseMessage;
@@ -53,7 +54,7 @@ mod updater;
 mod util;
 
 pub(crate) struct NacosNamingService {
-    nacos_grpc_client: Arc<NacosGrpcClient>,
+    remote_client: Arc<NacosGrpcClient>,
     namespace: String,
     redo_task_executor: Arc<RedoTaskExecutor>,
     service_info_updater: ServiceInfoUpdater,
@@ -212,7 +213,7 @@ impl NacosNamingService {
 
         Ok(NacosNamingService {
             redo_task_executor,
-            nacos_grpc_client,
+            remote_client: nacos_grpc_client,
             namespace,
             service_info_updater,
             client_id,
@@ -226,7 +227,7 @@ impl NacosNamingService {
         R: GrpcRequestMessage + 'static,
         P: GrpcResponseMessage + 'static,
     {
-        self.nacos_grpc_client.send_request::<R, P>(request).await
+        self.remote_client.send_request::<R, P>(request).await
     }
 
     /// Register a redo task for `request`, returning it so the caller can freeze
@@ -237,7 +238,7 @@ impl NacosNamingService {
     {
         // automatic request
         let auto_request: Arc<dyn AutomaticRequest> = Arc::new(request.clone());
-        let redo_task = NamingRedoTask::new(self.nacos_grpc_client.clone(), auto_request);
+        let redo_task = NamingRedoTask::new(self.remote_client.clone(), auto_request);
         let redo_task = Arc::new(redo_task);
 
         // active redo task
@@ -588,10 +589,13 @@ impl NacosNamingService {
             // Spawn the actual server request in the background to avoid blocking.
             // The redo task will automatically retry if the server is unavailable.
             // The initial response data will come from cache (if available) or be empty.
-            let remote_client = self.nacos_grpc_client.clone();
+            let remote_client = self.remote_client.clone();
             executor::spawn(async move {
                 let response = remote_client
-                    .send_request::<SubscribeServiceRequest, SubscribeServiceResponse>(request)
+                    .send_request_with_policy::<SubscribeServiceRequest, SubscribeServiceResponse>(
+                        request,
+                        AvailabilityPolicy::FailFast,
+                    )
                     .await;
                 if let Ok(resp) = response
                     && crate::common::error::handle_response(&resp).is_ok()
@@ -610,7 +614,11 @@ impl NacosNamingService {
         // and it is the whole point of `naming_load_cache_at_start`: serving
         // the last known instances while the server is down.
         let response = match self
-            .request_to_server::<SubscribeServiceRequest, SubscribeServiceResponse>(request)
+            .remote_client
+            .send_request_with_policy::<SubscribeServiceRequest, SubscribeServiceResponse>(
+                request,
+                AvailabilityPolicy::FailFast,
+            )
             .await
         {
             Ok(response) => {

@@ -1,4 +1,7 @@
 use super::*;
+use crate::api::error::Error;
+use crate::api::plugin::NoopAuthPlugin;
+use crate::common::remote::grpc::connection::{AvailabilityPolicy, MockConnection};
 
 #[test]
 fn test_request_type_request_code() {
@@ -216,4 +219,171 @@ fn test_is_selectable_boundaries() {
 
     instance.weight = f64::INFINITY;
     assert!(is_selectable(&instance, true));
+}
+
+async fn test_naming_service(
+    connection: MockConnection,
+    cached: Option<ServiceInfo>,
+) -> NacosNamingService {
+    let cache = Arc::new(CacheBuilder::naming("ns".to_string()).build().await);
+    if let Some(service_info) = cached {
+        cache.insert(
+            ServiceInfo::get_key_without_clusters("svc", "group"),
+            service_info,
+        );
+    }
+
+    let grpc_client = Arc::new(NacosGrpcClient::new_for_test(
+        "test".to_string(),
+        Arc::new(connection),
+        Arc::new(NoopAuthPlugin::default()),
+    ));
+    let redo_task_executor = Arc::new(RedoTaskExecutor::new("test".to_string()));
+    let (observer, emitter) =
+        observable::service_info_observable::create("test".to_string(), cache.clone(), false);
+    let service_info_updater = ServiceInfoUpdater::new(emitter, cache.clone(), grpc_client.clone());
+
+    NacosNamingService {
+        remote_client: grpc_client,
+        namespace: "ns".to_string(),
+        redo_task_executor,
+        service_info_updater,
+        client_id: "test".to_string(),
+        naming_cache: cache,
+        observer,
+    }
+}
+
+fn unavailable_connection() -> MockConnection {
+    let mut connection = MockConnection::new();
+    connection
+        .expect_send_request()
+        .withf(
+            |_: &crate::nacos_proto::v2::Payload, policy: &AvailabilityPolicy| {
+                *policy == AvailabilityPolicy::FailFast
+            },
+        )
+        .returning(|_, _| Err(Error::ConnectionUnavailable));
+    connection
+}
+
+fn cached_service_info() -> (Arc<Vec<ServiceInstance>>, ServiceInfo) {
+    let hosts = Arc::new(vec![ServiceInstance {
+        ip: "10.0.0.1".to_string(),
+        port: 8080,
+        ..Default::default()
+    }]);
+    let service_info = ServiceInfo {
+        name: "svc".to_string(),
+        group_name: "group".to_string(),
+        hosts: Some(hosts.clone()),
+        ..Default::default()
+    };
+    (hosts, service_info)
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_subscribe_fail_fast_returns_cached_hosts() {
+    let (hosts, cached) = cached_service_info();
+    let service = test_naming_service(unavailable_connection(), Some(cached)).await;
+
+    let result = service
+        .ensure_subscribed("svc".to_string(), Some("group".to_string()))
+        .await
+        .expect("cached hosts should be returned");
+
+    assert_eq!(result, Some(hosts));
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_subscribe_fail_fast_returns_error_without_cache() {
+    let service = test_naming_service(unavailable_connection(), None).await;
+
+    let error = service
+        .ensure_subscribed("svc".to_string(), Some("group".to_string()))
+        .await
+        .expect_err("missing cache should preserve the send error");
+
+    assert!(matches!(error, Error::ConnectionUnavailable));
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test]
+async fn test_cached_subscribe_background_request_fails_fast() {
+    use std::time::Duration;
+
+    let (hosts, cached) = cached_service_info();
+    let (policy_tx, mut policy_rx) = tokio::sync::mpsc::channel(2);
+    let mut connection = MockConnection::new();
+    connection
+        .expect_send_request()
+        .times(2)
+        .returning(move |_, policy| {
+            policy_tx
+                .try_send(policy)
+                .expect("subscribe policies should fit in the test channel");
+            Err(Error::ConnectionUnavailable)
+        });
+    let service = test_naming_service(connection, Some(cached)).await;
+
+    service
+        .ensure_subscribed("svc".to_string(), Some("group".to_string()))
+        .await
+        .expect("initial subscribe should fall back to cache");
+    assert_eq!(policy_rx.recv().await, Some(AvailabilityPolicy::FailFast));
+
+    let result = service
+        .ensure_subscribed("svc".to_string(), Some("group".to_string()))
+        .await
+        .expect("already-subscribed call should return cached hosts");
+    assert_eq!(result, Some(hosts));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), policy_rx.recv())
+            .await
+            .expect("background subscribe should run without waiting for readiness"),
+        Some(AvailabilityPolicy::FailFast)
+    );
+
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn test_subscribe_response_error_is_not_hidden_by_cache() {
+    let (_, cached) = cached_service_info();
+    let mut connection = MockConnection::new();
+    connection
+        .expect_send_request()
+        .withf(
+            |_: &crate::nacos_proto::v2::Payload, policy: &AvailabilityPolicy| {
+                *policy == AvailabilityPolicy::FailFast
+            },
+        )
+        .returning(|_, _| {
+            let response = SubscribeServiceResponse::fail();
+            crate::common::remote::grpc::message::GrpcMessageBuilder::new(response)
+                .build()
+                .into_payload()
+        });
+    let service = test_naming_service(connection, Some(cached)).await;
+
+    let error = service
+        .ensure_subscribed("svc".to_string(), Some("group".to_string()))
+        .await
+        .expect_err("server response errors must propagate");
+
+    assert!(matches!(error, Error::ErrResponse(_, 500, _, _)));
+    service
+        .service_info_updater
+        .stop_update("svc".to_string(), "group".to_string())
+        .await;
 }
