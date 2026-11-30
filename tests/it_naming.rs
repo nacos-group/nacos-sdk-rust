@@ -98,17 +98,23 @@ mod naming_integration_tests {
             .ephemeral(false)
             .build();
 
-        let _result = service
+        service
             .register_instance(service_name.clone(), group.clone(), instance)
-            .await;
+            .await
+            .expect("register persistent instance failed");
 
-        tokio::time::sleep(PROPAGATION_WAIT).await;
-
-        let instances = service
-            .get_all_instances(service_name.clone(), group.clone(), vec![], false)
-            .await;
-        assert!(instances.is_ok(), "get_all_instances should succeed");
-        let _instances = instances.expect("get_all_instances failed");
+        let visible = crate::shared::wait_until(50, Duration::from_millis(100), || async {
+            service
+                .get_all_instances(service_name.clone(), group.clone(), vec![], false)
+                .await
+                .expect("get_all_instances failed")
+                .iter()
+                .any(|instance| {
+                    instance.ip() == "127.0.0.1" && instance.port() == 9091 && !instance.ephemeral()
+                })
+        })
+        .await;
+        assert!(visible, "registered persistent instance missing");
 
         let cleanup_instance = ServiceInstanceBuilder::new()
             .ip("127.0.0.1")

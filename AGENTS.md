@@ -137,7 +137,9 @@ the container source IP, and `test_register_instance_with_cluster` uses `CUSTOM_
 whose underscore the server rejects. CI runs the container matrix for both versions in
 external mode; `it_auth` is gated to 2.5.4 until auth-on bootstrap exists.
 
-rnacos is not supported yet: it does not implement ability negotiation (`SetupAckRequest`).
+rnacos requires v0.8.9+ for ability negotiation (`SetupAckRequest`) and persistent instances;
+CI validates v0.8.9 with one externally managed `rnacos` process (no auth features) and skips
+`test_cas_publish`, because v0.8.9 ignores `casMd5` in `ConfigPublishRequest`.
 
 AI 集成测试（`tests/it_ai.rs`）仅在 Nacos 3.x 上运行：本地用 `NACOS_SERVER_PROFILE=3.3`（默认 2.5.4 会打印跳过原因）；CI 在 3.3 matrix 行执行。MCP 需要服务端 >= 3.0.3，Prompt 需要 >= 3.2.0（实测基线 3.3.0）；`auth-by-aliyun` 暂不支持 AI。
 
