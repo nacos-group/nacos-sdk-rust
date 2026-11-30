@@ -1,5 +1,5 @@
 use prost_types::Any;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::HashMap;
 use std::fmt::Debug;
 use tracing::{error, warn};
@@ -33,6 +33,15 @@ fn convert_body<T: GrpcMessageData>(body_any: &Any, target_type: &str) -> Result
 
 pub(crate) mod request;
 pub(crate) mod response;
+
+pub(crate) fn deserialize_headers<'de, D>(
+    deserializer: D,
+) -> std::result::Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<HashMap<String, String>>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
 
 #[derive(Debug)]
 pub(crate) struct GrpcMessage<T>

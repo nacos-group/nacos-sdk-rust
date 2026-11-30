@@ -256,7 +256,7 @@ let naming_service = NamingServiceBuilder::new(props).build().await?;
   ```bash
   NACOS_SERVER=external cargo test --test it_config --test it_naming --test it_auth --features "config,naming,auth-by-http" -- --include-ignored
   ```
-- **rnacos**：暂不支持。rnacos 尚未实现 2.3+ 能力协商（SetupAck），`NACOS_SERVER=rnacos` 仅供上游支持后验证。
+- **rnacos**：支持 v0.8.9+（需包含 2.3+ 能力协商与持久实例 gRPC 支持）；CI 固定验证 v0.8.9 的 config/naming 集成测试，并跳过该版本尚不支持的 CAS 冲突检测用例
 
 ### 主要依赖包
 在 nacos-sdk-rust 工程里，为主要功能的实现，将会引入以下依赖包。

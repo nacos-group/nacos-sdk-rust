@@ -91,6 +91,7 @@ pub(crate) fn grpc_request(
     if let syn::Fields::Named(ref mut fields) = item_struct.fields {
         let headers_field = syn::Field::parse_named
             .parse2(quote! {
+                #[serde(default, deserialize_with = "crate::common::remote::grpc::message::deserialize_headers")]
                 pub headers: ::std::collections::HashMap<String, String>
             })
             .expect("Failed to parse headers field for request struct");
