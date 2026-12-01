@@ -14,7 +14,7 @@ use crate::common::remote::grpc::nacos_grpc_service::GrpcStream;
 use crate::nacos_proto::v2::Payload;
 
 use super::stream;
-use super::{ConnectionEvent, ConnectionSettings, HandlerMap, Spawner, Transport};
+use super::{AbortOnDrop, ConnectionEvent, ConnectionSettings, HandlerMap, Spawner, Transport};
 
 pub(crate) struct Negotiated {
     pub(crate) transport: Arc<dyn Transport>,
@@ -33,18 +33,6 @@ impl std::fmt::Debug for Negotiated {
             .field("abilities", &self.abilities)
             .field("pump", &self.pump)
             .finish()
-    }
-}
-
-/// Aborts the stream pump if the handshake future is dropped (e.g. shutdown
-/// during capability negotiation) before ownership is transferred out.
-struct PumpGuard(Option<JoinHandle<()>>);
-
-impl Drop for PumpGuard {
-    fn drop(&mut self) {
-        if let Some(pump) = self.0.as_ref() {
-            pump.abort();
-        }
     }
 }
 
@@ -114,14 +102,14 @@ pub(crate) async fn negotiate(
         events_tx,
         last_active,
     )));
-    let mut pump_guard = PumpGuard(Some(pump));
+    let mut pump_guard = AbortOnDrop::new(pump);
 
     // Layers: timeout -> oneshot receive -> setup-ack outcome.
     match tokio::time::timeout(settings.capability_negotiation_timeout, setup_ack_rx).await {
         Ok(Ok(Ok(abilities))) => {
             let abilities = abilities.unwrap_or_default();
             info!("capability negotiation completed, server abilities: {abilities:?}");
-            let Some(pump) = pump_guard.0.take() else {
+            let Some(pump) = pump_guard.take() else {
                 return Err(Error::ErrResult(
                     "stream pump handle is missing after negotiation".to_string(),
                 ));
@@ -237,7 +225,7 @@ mod tests {
 
     /// Spawner that records the spawned pump so a test can assert its terminal
     /// state. `JoinHandle` is not cloneable and `negotiate` keeps the returned
-    /// handle in its `PumpGuard`, so the returned handle is a linked wrapper
+    /// handle in its `AbortOnDrop`, so the returned handle is a linked wrapper
     /// that aborts the recorded pump task when it is dropped or aborted itself.
     #[derive(Default)]
     struct RecordingSpawner {
@@ -267,13 +255,13 @@ mod tests {
             let abort = pump.abort_handle();
             self.handles.lock().expect("handles lock").push(pump);
             tokio::spawn(async move {
-                struct AbortOnDrop(tokio::task::AbortHandle);
-                impl Drop for AbortOnDrop {
+                struct AbortTaskOnDrop(tokio::task::AbortHandle);
+                impl Drop for AbortTaskOnDrop {
                     fn drop(&mut self) {
                         self.0.abort();
                     }
                 }
-                let _guard = AbortOnDrop(abort);
+                let _guard = AbortTaskOnDrop(abort);
                 std::future::pending::<()>().await;
             })
         }

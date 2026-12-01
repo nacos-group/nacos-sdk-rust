@@ -16,7 +16,7 @@ use super::super::abilities::SUPPORT_PERSISTENT_INSTANCE_BY_GRPC;
 use super::*;
 use crate::common::remote::grpc::connection::config::ConnectionSettings;
 use crate::common::remote::grpc::connection::test_support::{server_check_payload, test_spawner};
-use crate::common::remote::grpc::connection::{HandlerMap, Spawner, Transport};
+use crate::common::remote::grpc::connection::{AbortOnDrop, HandlerMap, Spawner, Transport};
 use crate::common::remote::grpc::message::GrpcMessageBuilder;
 use crate::common::remote::grpc::message::request::SetupAckRequest;
 use crate::common::remote::grpc::nacos_grpc_service::GrpcStream;
@@ -583,8 +583,8 @@ async fn test_dropping_active_connection_tears_down_pump_and_health() {
     let active = ActiveConnection {
         transport: Arc::new(ScriptedTransport::new(server_check_payload("c-1", true))),
         connection_id: "c-1".to_string(),
-        pump,
-        health,
+        _pump: AbortOnDrop::new(pump),
+        _health: AbortOnDrop::new(health),
         events_rx,
         last_active: Arc::new(AtomicU64::new(now_millis())),
         cancel,

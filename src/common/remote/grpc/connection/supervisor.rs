@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot, watch};
-use tokio::task::JoinHandle;
 use tracing::{error, info};
 
 use crate::api::error::Error;
@@ -15,7 +14,9 @@ use crate::nacos_proto::v2::Payload;
 use super::config::ConnectionSettings;
 use super::handshake;
 use super::health;
-use super::{ConnectionEvent, Connector, HandlerMap, Spawner, Transport, error_messages};
+use super::{
+    AbortOnDrop, ConnectionEvent, Connector, HandlerMap, Spawner, Transport, error_messages,
+};
 
 #[derive(Debug)]
 pub(crate) struct OutboundRequest {
@@ -54,27 +55,22 @@ impl StartupWaiter {
 struct ActiveConnection {
     transport: Arc<dyn Transport>,
     connection_id: String,
-    pump: JoinHandle<()>,
-    health: JoinHandle<()>,
+    /// Held only to abort the stream pump on drop.
+    _pump: AbortOnDrop,
+    /// Held only to abort the health task on drop.
+    _health: AbortOnDrop,
     events_rx: mpsc::Receiver<ConnectionEvent>,
     last_active: Arc<AtomicU64>,
     cancel: watch::Sender<bool>,
 }
 
-impl ActiveConnection {
-    fn abort(&self) {
-        self.pump.abort();
-        self.health.abort();
-        let _ = self.cancel.send_replace(true);
-    }
-}
-
 impl Drop for ActiveConnection {
     fn drop(&mut self) {
-        // `JoinHandle::drop` only detaches, so every path that loses an active
-        // connection (including a `select!` racing `connect_once` against
-        // shutdown) must tear the pump and health task down here.
-        self.abort();
+        // Every path that loses an active connection (shutdown, stream close,
+        // request channel closed, or a `select!` losing `connect_once` against
+        // shutdown) drops this struct: signal in-flight requests here and let
+        // the `AbortOnDrop` fields tear the pump and health tasks down.
+        let _ = self.cancel.send_replace(true);
     }
 }
 
@@ -156,8 +152,8 @@ impl<C: Connector> Supervisor<C> {
         Ok(ActiveConnection {
             transport,
             connection_id,
-            pump,
-            health,
+            _pump: AbortOnDrop::new(pump),
+            _health: AbortOnDrop::new(health),
             events_rx,
             last_active,
             cancel,
@@ -173,11 +169,9 @@ impl<C: Connector> Supervisor<C> {
             tokio::select! {
                 biased;
                 _ = Self::shutdown_requested(shutdown) => {
-                    active.abort();
                     return Ok(());
                 }
                 event = active.events_rx.recv() => {
-                    active.abort();
                     return Err(match event {
                         Some(ConnectionEvent::StreamClosed(error))
                         | Some(ConnectionEvent::Unhealthy(error)) => error,
@@ -190,7 +184,6 @@ impl<C: Connector> Supervisor<C> {
                         mut reply,
                     }) = request
                     else {
-                        active.abort();
                         return Ok(());
                     };
                     if reply.is_closed() {

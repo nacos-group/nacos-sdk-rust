@@ -37,6 +37,32 @@ pub(crate) mod error_messages {
     pub(crate) const REQUEST_QUEUE_FULL: &str = "connection request queue is full";
 }
 
+/// Aborts the wrapped task when dropped, unless the handle is taken first.
+///
+/// `JoinHandle::drop` only detaches, so every path that loses an owning
+/// structure (handshake failure, shutdown, `select!` losing a connection) must
+/// abort its stream pump and health tasks explicitly.
+pub(crate) struct AbortOnDrop(Option<JoinHandle<()>>);
+
+impl AbortOnDrop {
+    pub(crate) fn new(handle: JoinHandle<()>) -> Self {
+        Self(Some(handle))
+    }
+
+    /// Transfers ownership out, so the caller takes over aborting the task.
+    pub(crate) fn take(&mut self) -> Option<JoinHandle<()>> {
+        self.0.take()
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = &self.0 {
+            handle.abort();
+        }
+    }
+}
+
 /// Ability keys as advertised in the server's `SetupAck` table.
 pub(crate) mod abilities {
     #[cfg(feature = "ai")]
