@@ -122,13 +122,18 @@ pub(crate) fn filter_instances_by_clusters(
 
 /// Filters a shared instance list down to the requested clusters.
 ///
-/// When no cluster is requested the original list is returned as-is, so cache
-/// hits keep sharing the same allocation.
-fn filter_instances_by_clusters_arc(
+/// When no cluster is requested, or every instance already matches, the
+/// original list is returned as-is, so cache hits and single-cluster services
+/// keep sharing the same allocation.
+pub(crate) fn filter_instances_by_clusters_arc(
     instances: Arc<Vec<ServiceInstance>>,
     clusters: &[String],
 ) -> Arc<Vec<ServiceInstance>> {
-    if clusters.is_empty() {
+    if clusters.is_empty()
+        || instances
+            .iter()
+            .all(|instance| instance_in_clusters(instance, clusters))
+    {
         return instances;
     }
     Arc::new(filter_instances_by_clusters(&instances, clusters))
