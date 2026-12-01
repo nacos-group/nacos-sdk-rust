@@ -7,7 +7,7 @@ use tokio::sync::{
 use tracing::{Instrument, Span, debug_span, error, info, instrument, warn};
 
 use crate::{
-    api::naming::{NamingChangeEvent, NamingEventListener},
+    api::naming::{NamingChangeEvent, NamingEventListener, ServiceInstance},
     common::{
         cache::{Cache, CacheRef},
         executor,
@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::service_info_diff::{ServiceInfoDiff, is_outdated_data};
-use crate::naming::filter_instances_by_clusters;
+use crate::naming::filter_instances_by_clusters_arc;
 
 pub(crate) fn create(
     id: String,
@@ -91,16 +91,30 @@ impl ServiceInfoObserver {
                 instances: service_info.hosts,
             };
 
+            // The server pushes every instance, so each listener only gets the
+            // ones matching the clusters it subscribed to. This is the same
+            // narrowing the Java client does with its per-listener cluster
+            // selector. Listeners with an identical cluster list share one
+            // filtered snapshot per push instead of cloning it once per
+            // listener.
+            let mut filtered_by_clusters: Option<HashMap<&[String], Arc<Vec<ServiceInstance>>>> =
+                None;
+
             for entry in listeners {
-                // The server pushes every instance, so each listener only gets
-                // the ones matching the clusters it subscribed to. This is the
-                // same narrowing the Java client does with its per-listener
-                // cluster selector.
                 let instances = if entry.clusters.is_empty() {
                     naming_event.instances.clone()
                 } else {
                     naming_event.instances.as_ref().map(|instances| {
-                        Arc::new(filter_instances_by_clusters(instances, &entry.clusters))
+                        filtered_by_clusters
+                            .get_or_insert_with(HashMap::new)
+                            .entry(entry.clusters.as_slice())
+                            .or_insert_with(|| {
+                                filter_instances_by_clusters_arc(
+                                    Arc::clone(instances),
+                                    &entry.clusters,
+                                )
+                            })
+                            .clone()
                     })
                 };
 
@@ -300,8 +314,11 @@ impl ServiceInfoEmitter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::naming::ServiceInstance;
+    use crate::api::naming::{NamingChangeEvent, NamingEventListener, ServiceInstance};
     use crate::common::cache::CacheBuilder;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
 
     fn service_info(ips: &[&str]) -> ServiceInfo {
         let hosts = ips
@@ -342,13 +359,21 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Default)]
+    struct InstanceRecorder {
+        instances: Arc<Mutex<Option<Arc<Vec<ServiceInstance>>>>>,
+        notified: Arc<AtomicBool>,
+    }
+
+    impl NamingEventListener for InstanceRecorder {
+        fn event(&self, event: Arc<NamingChangeEvent>) {
+            *self.instances.lock().expect("instances") = event.instances.clone();
+            self.notified.store(true, Ordering::Release);
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn test_listener_receives_only_its_own_cluster() {
-        use crate::api::naming::{NamingChangeEvent, NamingEventListener};
-        use std::sync::Mutex;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::Duration;
-
         struct RecordingListener {
             received: Arc<Mutex<Option<Arc<Vec<ServiceInstance>>>>>,
             clusters: Arc<Mutex<String>>,
@@ -527,6 +552,98 @@ mod tests {
                 .expect("hosts")
                 .len(),
             2
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn test_listeners_with_the_same_clusters_share_one_filtered_snapshot() {
+        let cache = Arc::new(
+            CacheBuilder::naming("test-shared-filter".to_string())
+                .build()
+                .await,
+        );
+        let (observer, emitter) = create("test-shared-filter".to_string(), cache, false);
+        let key = ServiceInfo::get_key_without_clusters("svc", "DEFAULT");
+
+        let first = InstanceRecorder::default();
+        let second = InstanceRecorder::default();
+        observer
+            .subscribe(key.clone(), vec!["c1".to_string()], Arc::new(first.clone()))
+            .await;
+        observer
+            .subscribe(key, vec!["c1".to_string()], Arc::new(second.clone()))
+            .await;
+
+        emitter
+            .emit(service_info_with_clusters(&[
+                ("10.0.0.1", "c1"),
+                ("10.0.0.2", "c2"),
+            ]))
+            .await;
+
+        assert!(
+            crate::test_config::wait_for_flag(&first.notified, Duration::from_secs(2)).await,
+            "the first listener should have been notified"
+        );
+        assert!(
+            crate::test_config::wait_for_flag(&second.notified, Duration::from_secs(2)).await,
+            "the second listener should have been notified"
+        );
+
+        let first = first
+            .instances
+            .lock()
+            .expect("first")
+            .clone()
+            .expect("first instances");
+        let second = second
+            .instances
+            .lock()
+            .expect("second")
+            .clone()
+            .expect("second instances");
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "listeners with the same cluster scope must share one filtered snapshot"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn test_all_matching_clusters_reuse_the_pushed_snapshot() {
+        let cache = Arc::new(
+            CacheBuilder::naming("test-all-match".to_string())
+                .build()
+                .await,
+        );
+        let (observer, emitter) = create("test-all-match".to_string(), cache, false);
+        let key = ServiceInfo::get_key_without_clusters("svc", "DEFAULT");
+
+        let recorder = InstanceRecorder::default();
+        observer
+            .subscribe(key, vec!["c1".to_string()], Arc::new(recorder.clone()))
+            .await;
+
+        let pushed = service_info_with_clusters(&[("10.0.0.1", "c1"), ("10.0.0.2", "c1")]);
+        let pushed_hosts = pushed.hosts.clone().expect("pushed hosts");
+        emitter.emit(pushed).await;
+
+        assert!(
+            crate::test_config::wait_for_flag(&recorder.notified, Duration::from_secs(2)).await,
+            "the listener should have been notified"
+        );
+
+        let received = recorder
+            .instances
+            .lock()
+            .expect("instances")
+            .clone()
+            .expect("instances");
+        assert_eq!(received.len(), 2);
+        assert!(
+            Arc::ptr_eq(&received, &pushed_hosts),
+            "when every instance matches, the filter must not clone the list"
         );
     }
 
