@@ -9,6 +9,7 @@
 - 特性：新增 `ai` feature（MCP 查询/发布、端点注册、Prompt 读取、按 `name::version` 订阅，MCP 需 3.0.3+、Prompt 需 3.2.0+）；gRPC 默认 10 秒响应头超时
 - 修复：服务端 300 时清理旧缓存并通知监听器、不再每 60 秒重复拉取；`ConfigFilter` 在出口统一应用；redo 重试不再持锁
 - 性能：减少配置/实例/gRPC 热路径复制，缓存序列化移出调用线程，用户回调改由阻塞线程池执行
+- 增强：依赖升级至最新大版本——reqwest 0.13（开启 `tls` 后 HTTP 登录的 TLS 后端由 native-tls 改为 rustls+系统信任库）、base64 0.23、`nacos-macro` 改用 syn 3/darling 0.24；受 darling 传递约束，整体 MSRV 提升至 1.88
 
 ---
 
@@ -19,6 +20,7 @@
 - Feature: new `ai` feature (MCP query/release, endpoint registration, Prompt reads, per-`name::version` subscriptions; MCP requires 3.0.3+, Prompt 3.2.0+); gRPC requests get a default 10-second response-header timeout
 - Fix: a server-side 300 clears the stale cache and notifies listeners instead of re-fetching every 60 seconds; `ConfigFilter` is applied at the response exits; naming redo retries no longer hold a lock
 - Performance: fewer copies on config/instance/gRPC hot paths, cache serialization moved off the caller thread, and user callbacks moved to the blocking pool
+- Chore: dependencies upgraded to their latest majors — reqwest 0.13 (with the `tls` feature, the HTTP login backend moves from native-tls to rustls + the system trust store), base64 0.23, and `nacos-macro` on syn 3/darling 0.24; the effective MSRV rises to 1.88 via darling
 
 ### 0.8.4
 
