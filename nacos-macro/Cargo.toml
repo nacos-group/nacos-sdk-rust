@@ -1,6 +1,6 @@
 [package]
 name = "nacos-macro"
-version = "0.4.0-alpha"
+version = "0.4.0-beta"
 edition = "2024"
 authors = ["nacos-group", "CheirshCai <785427346@qq.com>", "onewe <2583021406@qq.com>"]
 license = "Apache-2.0"
@@ -17,5 +17,5 @@ proc-macro = true
 [dependencies]
 proc-macro2 = "1.0"
 quote = "1.0"
-syn = { version = "2.0", features = ["extra-traits", "parsing"] }
-darling = "0.23"
+syn = { version = "3", features = ["extra-traits", "parsing", "full"] }
+darling = "0.24"

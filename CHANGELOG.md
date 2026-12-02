@@ -1,24 +1,26 @@
 # 变更日志 | Change log
 
-### 0.9.0-alpha
+### 0.9.0-beta
 
 - 破坏性变更：要求 Nacos Server >= 2.3.0，连接层改为独立监督任务并完成能力协商；普通 `build()` 最多 3 次尝试，`emergency_start` 后台重连；就绪前请求共享 10 秒预算，断连时在途请求立即失败、已排队请求被拒绝；集成测试覆盖 2.5.4、3.3.0 与 rnacos 0.8.9 矩阵
 - 破坏性变更：API 收紧——必填参数接受 `impl Into<String>`、getter 返回借用字符串，`ConfigResponse` 与实例列表改用 `Arc` 共享，插件 trait 参数/返回值改为借用（`AuthPlugin` 共享 `Arc` 身份），服务端失败统一为 `Error::ErrResponse`，移除 `max_retries`
-- 破坏性变更：`nacos-macro` 0.4.0-alpha 移除宏的 `crates` 参数、新增 `Ai` 模块，`GrpcMessageData::identity` 改为返回 `&'static str`
+- 破坏性变更：`nacos-macro` 0.4.0-beta 移除宏的 `crates` 参数、新增 `Ai` 模块，`GrpcMessageData::identity` 改为返回 `&'static str`
 - 破坏性变更：磁盘缓存按服务端隔离并清洗 namespace 段，旧缓存不再加载
 - 特性：新增 `ai` feature（MCP 查询/发布、端点注册、Prompt 读取、按 `name::version` 订阅，MCP 需 3.0.3+、Prompt 需 3.2.0+）；gRPC 默认 10 秒响应头超时
 - 修复：服务端 300 时清理旧缓存并通知监听器、不再每 60 秒重复拉取；`ConfigFilter` 在出口统一应用；redo 重试不再持锁
 - 性能：减少配置/实例/gRPC 热路径复制，缓存序列化移出调用线程，用户回调改由阻塞线程池执行
+- 增强：依赖升级至最新大版本——reqwest 0.13（开启 `tls` 后 HTTP 登录的 TLS 后端由 native-tls 改为 rustls+系统信任库）、base64 0.23、`nacos-macro` 改用 syn 3/darling 0.24；受 darling 传递约束，整体 MSRV 提升至 1.88
 
 ---
 
 - Breaking: Nacos Server >= 2.3.0 is required; the connection layer is now a supervisor task that completes ability negotiation, an ordinary `build()` makes up to 3 attempts, and `emergency_start` retries in the background; pre-readiness requests share a 10-second budget, in-flight requests fail immediately on disconnect, and already-queued requests are rejected; integration tests cover 2.5.4, 3.3.0, and rnacos 0.8.9
 - Breaking: API tightening — required parameters accept `impl Into<String>`, getters return borrowed strings, `ConfigResponse` and instance lists are shared via `Arc`, plugin traits take/return borrowed data (`AuthPlugin` shares an `Arc` identity), server-side failures surface as `Error::ErrResponse`, and `max_retries` is removed
-- Breaking: `nacos-macro` 0.4.0-alpha removes the macro `crates` argument, adds an `Ai` module, and changes `GrpcMessageData::identity` to return `&'static str`
+- Breaking: `nacos-macro` 0.4.0-beta removes the macro `crates` argument, adds an `Ai` module, and changes `GrpcMessageData::identity` to return `&'static str`
 - Breaking: the disk cache is scoped per server with a sanitized namespace segment; caches from earlier versions are no longer loaded
 - Feature: new `ai` feature (MCP query/release, endpoint registration, Prompt reads, per-`name::version` subscriptions; MCP requires 3.0.3+, Prompt 3.2.0+); gRPC requests get a default 10-second response-header timeout
 - Fix: a server-side 300 clears the stale cache and notifies listeners instead of re-fetching every 60 seconds; `ConfigFilter` is applied at the response exits; naming redo retries no longer hold a lock
 - Performance: fewer copies on config/instance/gRPC hot paths, cache serialization moved off the caller thread, and user callbacks moved to the blocking pool
+- Chore: dependencies upgraded to their latest majors — reqwest 0.13 (with the `tls` feature, the HTTP login backend moves from native-tls to rustls + the system trust store), base64 0.23, and `nacos-macro` on syn 3/darling 0.24; the effective MSRV rises to 1.88 via darling
 
 ### 0.8.4
 
