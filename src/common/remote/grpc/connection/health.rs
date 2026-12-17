@@ -93,6 +93,22 @@ mod tests {
     use crate::common::remote::grpc::nacos_grpc_service::GrpcStream;
     use crate::nacos_proto::v2::Payload;
 
+    struct HangingTransport;
+
+    #[async_trait]
+    impl Transport for HangingTransport {
+        async fn unary(&self, _payload: Payload) -> Result<Payload, Error> {
+            std::future::pending::<Result<Payload, Error>>().await
+        }
+
+        async fn open_stream(
+            &self,
+            _request: GrpcStream<Payload>,
+        ) -> Result<GrpcStream<Result<Payload, Error>>, Error> {
+            Err(Error::ErrResult("open_stream is not used".to_string()))
+        }
+    }
+
     struct FailingTransport;
 
     #[async_trait]
@@ -161,6 +177,50 @@ mod tests {
         assert!(
             matches!(event, ConnectionEvent::Unhealthy(_)),
             "unexpected event: {event:?}"
+        );
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("health run must return after reporting")
+            .expect("health task must not panic");
+    }
+
+    /// A frozen server (accepted TCP, never answers) is detected only after
+    /// every probe times out; the retry/jitter window stays bounded.
+    #[tokio::test(start_paused = true)]
+    async fn test_hung_probe_is_detected_after_all_retry_timeouts() {
+        let settings = ConnectionSettings {
+            health_interval: Duration::from_millis(1),
+            health_retry_times: 3,
+            health_timeout: Duration::from_millis(50),
+            ..Default::default()
+        };
+        let (events_tx, mut events_rx) = mpsc::channel(4);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let started = tokio::time::Instant::now();
+        let task = tokio::spawn(run(
+            Arc::new(HangingTransport),
+            aged_last_active(),
+            events_tx,
+            shutdown_rx,
+            settings,
+        ));
+
+        let event = tokio::time::timeout(Duration::from_secs(5), events_rx.recv())
+            .await
+            .expect("hung probes must eventually be reported")
+            .expect("event channel must stay open");
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(event, ConnectionEvent::Unhealthy(_)),
+            "unexpected event: {event:?}"
+        );
+        assert!(
+            elapsed >= Duration::from_millis(150),
+            "unhealthy reported after {elapsed:?}, before all retries timed out"
+        );
+        assert!(
+            elapsed <= Duration::from_millis(150) + Duration::from_secs(2),
+            "unhealthy detection took {elapsed:?}, exceeding the retry/jitter bound"
         );
         tokio::time::timeout(Duration::from_secs(1), task)
             .await

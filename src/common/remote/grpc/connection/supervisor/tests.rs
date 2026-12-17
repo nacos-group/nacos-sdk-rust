@@ -88,7 +88,7 @@ impl Connector for PendingConnector {
     }
 }
 
-struct ScriptedTransport {
+pub(super) struct ScriptedTransport {
     unary: Mutex<VecDeque<Result<Payload, Error>>>,
     ack: Payload,
     streams: Mutex<Vec<mpsc::UnboundedSender<Result<Payload, Error>>>>,
@@ -107,7 +107,7 @@ impl Drop for AbandonedOnDrop<'_> {
 }
 
 impl ScriptedTransport {
-    fn new(server_check: Payload) -> Self {
+    pub(super) fn new(server_check: Payload) -> Self {
         Self::with_ability_table(
             server_check,
             HashMap::from([(SUPPORT_PERSISTENT_INSTANCE_BY_GRPC.to_string(), true)]),
@@ -131,11 +131,11 @@ impl ScriptedTransport {
         }
     }
 
-    fn push_unary(&self, response: Result<Payload, Error>) {
+    pub(super) fn push_unary(&self, response: Result<Payload, Error>) {
         self.unary.lock().expect("unary lock").push_back(response);
     }
 
-    fn close_stream(&self) {
+    pub(super) fn close_stream(&self) {
         let sender = self.streams.lock().expect("streams lock").pop();
         drop(sender);
     }

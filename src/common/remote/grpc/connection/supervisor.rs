@@ -346,3 +346,6 @@ impl<C: Connector> Supervisor<C> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod chaos_tests;
