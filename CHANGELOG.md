@@ -1,5 +1,13 @@
 # 变更日志 | Change log
 
+### 0.9.1
+
+- 修复：config 与 naming 均接受 `namespace = "public"` 和 `""` 两种配置并映射到默认 public 命名空间（config 归一化为 `""`，naming 归一化为 `"public"`）；`ClientProps` 默认 namespace 改为 `"public"` 并公开 `DEFAULT_NAMESPACE`，文档与示例同步更新
+
+---
+
+- Fix: config and naming accept both `namespace = "public"` and `""` for the default public namespace (config normalizes to `""`, naming to `"public"`); `ClientProps` now defaults to `"public"`, `DEFAULT_NAMESPACE` is public, and docs/examples are updated
+
 ### 0.9.0
 
 - 破坏性变更：要求 Nacos Server >= 2.3.0，连接层改为独立监督任务并完成能力协商；普通 `build()` 最多 3 次尝试，`emergency_start` 后台重连；就绪前请求共享 10 秒预算，断连时在途请求立即失败、已排队请求被拒绝；集成测试覆盖 2.5.4、3.3.0 与 rnacos 0.8.9 矩阵
