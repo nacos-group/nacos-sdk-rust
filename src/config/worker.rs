@@ -38,7 +38,7 @@ impl ConfigWorker {
         config_filters: Vec<Box<dyn ConfigFilter>>,
         client_id: String,
     ) -> crate::api::error::Result<Self> {
-        let namespace = client_props.get_namespace();
+        let namespace = util::normalize_config_namespace(client_props.get_namespace());
         let cache_ns = client_props.get_namespace_default_if_empty();
         let cache_kind = client_props.get_cache_kind();
         let config_load_cache_at_start = client_props.get_config_load_cache_at_start();
@@ -63,7 +63,7 @@ impl ConfigWorker {
 
         let remote_client = NacosGrpcClientBuilder::new(server_list_provider)
             .port(client_props.get_remote_grpc_port())
-            .namespace(client_props.get_namespace())
+            .namespace(namespace.clone())
             .app_name(client_props.get_app_name())
             .client_version(client_props.get_client_version())
             .add_default_labels(crate::api::constants::common_remote::LABEL_MODULE_CONFIG)

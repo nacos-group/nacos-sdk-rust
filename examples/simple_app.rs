@@ -21,8 +21,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client_props = ClientProps::new()
         .server_addr(constants::DEFAULT_SERVER_ADDR)
         // .remote_grpc_port(9838)
-        // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-        .namespace("")
+        // The default namespace is "public"; it is recommended to customize it with clear meaning.
+        .namespace(constants::DEFAULT_NAMESPACE)
         .app_name("simple_app")
         .auth_username("nacos") // TODO You can choose not to enable auth
         .auth_password("nacos") // TODO You can choose not to enable auth

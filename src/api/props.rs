@@ -13,7 +13,7 @@ pub struct ClientProps {
     endpoint: Option<String>,
     /// grpc port
     grpc_port: Option<u16>,
-    /// public is "", Should define a more meaningful namespace
+    /// Defaults to "public"; should define a more meaningful namespace
     namespace: String,
     /// app_name
     app_name: String,
@@ -206,7 +206,7 @@ impl ClientProps {
         ClientProps {
             server_addr: String::from(DEFAULT_SERVER_ADDR),
             endpoint: None,
-            namespace: String::from(""),
+            namespace: String::from(DEFAULT_NAMESPACE),
             app_name: UNKNOWN.to_string(),
             naming_push_empty_protection: true,
             naming_load_cache_at_start: false,
@@ -245,6 +245,8 @@ impl ClientProps {
     }
 
     /// Sets the namespace.
+    ///
+    /// `"public"` (the default) and `""` both select the public namespace.
     pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
         self.namespace = namespace.into();
         self
@@ -513,6 +515,13 @@ mod tests {
             }
             other => panic!("unknown test case: {other}"),
         }
+    }
+
+    #[test]
+    fn test_default_namespace_is_public() {
+        let props = ClientProps::new().env_first(false);
+        assert_eq!(props.get_namespace(), DEFAULT_NAMESPACE);
+        assert_eq!(props.get_namespace_default_if_empty(), "public");
     }
 
     #[test]

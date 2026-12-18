@@ -425,7 +425,9 @@ mod naming_endpoint_tests {
 
     /// Creates a NamingService connected via endpoint.
     async fn create_naming_service_via_endpoint(endpoint_url: &str) -> NamingService {
-        let props = ClientProps::new().endpoint(endpoint_url).namespace("");
+        let props = ClientProps::new()
+            .endpoint(endpoint_url)
+            .namespace("public");
 
         NamingServiceBuilder::new(props)
             .build()

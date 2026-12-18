@@ -36,8 +36,8 @@ nacos-sdk = { version = "0.9", features = ["default"] }
     let config_service = ConfigServiceBuilder::new(
         ClientProps::new()
             .server_addr("127.0.0.1:8848")
-            // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-            .namespace("")
+            // The default namespace is "public"; it is recommended to customize it with clear meaning.
+            .namespace("public")
             .app_name("simple_app")
             .auth_username("username")
             .auth_password("password")
@@ -80,8 +80,8 @@ nacos-sdk = { version = "0.9", features = ["default"] }
     let naming_service = NamingServiceBuilder::new(
         ClientProps::new()
             .server_addr("127.0.0.1:8848")
-            // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-            .namespace("")
+            // The default namespace is "public"; it is recommended to customize it with clear meaning.
+            .namespace("public")
             .app_name("simple_app")
             .auth_username("username")
             .auth_password("password")

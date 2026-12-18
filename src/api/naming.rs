@@ -132,8 +132,8 @@ pub trait NamingEventListener: Send + Sync + 'static {
 /// let naming_service = nacos_sdk::api::naming::NamingServiceBuilder::new(
 ///       nacos_sdk::api::props::ClientProps::new()
 ///          .server_addr("127.0.0.1:8848")
-///          // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-///          .namespace("")
+///          // The default namespace is "public"; it is recommended to customize it with clear meaning.
+///          .namespace("public")
 ///          .app_name("todo-your-app-name"),
 ///  )
 ///  .build()
@@ -299,8 +299,8 @@ impl NamingService {
 /// let naming_service = nacos_sdk::api::naming::NamingServiceBuilder::new(
 ///       nacos_sdk::api::props::ClientProps::new()
 ///          .server_addr("127.0.0.1:8848")
-///          // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-///          .namespace("")
+///          // The default namespace is "public"; it is recommended to customize it with clear meaning.
+///          .namespace("public")
 ///          .app_name("todo-your-app-name"),
 ///  )
 ///  .build()

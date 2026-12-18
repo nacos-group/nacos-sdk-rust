@@ -14,8 +14,8 @@ static CLIENT_PROPS: LazyLock<ClientProps> = LazyLock::new(|| {
     ClientProps::new()
         .server_addr(constants::DEFAULT_SERVER_ADDR)
         // .remote_grpc_port(9838)
-        // Attention! "public" is "", it is recommended to customize the namespace with clear meaning.
-        .namespace("")
+        // The default namespace is "public"; it is recommended to customize it with clear meaning.
+        .namespace(constants::DEFAULT_NAMESPACE)
         .app_name("lazy_app")
         // .load_cache_at_start(true)// TODO you can choose load_cache_at_start
         .auth_username("nacos") // TODO You can choose not to enable auth

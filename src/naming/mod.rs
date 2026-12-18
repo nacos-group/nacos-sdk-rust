@@ -42,7 +42,7 @@ use self::handler::NamingPushRequestHandler;
 use self::observable::service_info_observable::ServiceInfoObserver;
 use self::redo::{AutomaticRequest, NamingRedoTask, RedoTask, RedoTaskExecutor};
 use self::updater::ServiceInfoUpdater;
-use self::util::normalize_group_name;
+use self::util::{normalize_group_name, normalize_naming_namespace};
 
 mod chooser;
 mod dto;
@@ -144,7 +144,7 @@ impl NacosNamingService {
         client_props: ClientProps,
         auth_plugin: Arc<dyn AuthPlugin>,
     ) -> Result<Self> {
-        let namespace = client_props.get_namespace_default_if_empty();
+        let namespace = normalize_naming_namespace(client_props.get_namespace());
 
         let client_id = crate::common::util::generate_client_id(
             MODULE_NAME,

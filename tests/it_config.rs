@@ -71,6 +71,34 @@ mod config_integration_tests {
             .expect("ConfigServiceBuilder should build successfully")
     }
 
+    /// Creates a ConfigService connected to the given server address with an
+    /// explicit namespace.
+    async fn create_config_service_with_namespace(
+        server_addr: &str,
+        namespace: &str,
+    ) -> ConfigService {
+        let mut props = ClientProps::new()
+            .server_addr(server_addr)
+            .namespace(namespace);
+
+        #[cfg(feature = "auth-by-http")]
+        {
+            props = props.auth_username("nacos").auth_password("nacos");
+        }
+
+        let mut builder = ConfigServiceBuilder::new(props);
+
+        #[cfg(feature = "auth-by-http")]
+        {
+            builder = builder.enable_auth_plugin_http();
+        }
+
+        builder
+            .build()
+            .await
+            .expect("ConfigServiceBuilder should build successfully")
+    }
+
     /// Helper to publish config and wait for sync.
     async fn publish_config(
         service: &ConfigService,
@@ -205,6 +233,85 @@ mod config_integration_tests {
             .remove_listener(test_data.data_id.clone(), test_data.group.clone(), listener)
             .await;
         cleanup_config(&service, test_data.data_id.clone(), test_data.group.clone()).await;
+    }
+
+    /// Test: `"public"` and `""` namespace aliases address the same namespace.
+    ///
+    /// Verifies:
+    /// - A config published through `"public"` is readable through `""`
+    /// - A listener registered through `""` receives updates published through `"public"`
+    #[tokio::test]
+    #[ignore]
+    async fn test_public_and_empty_namespace_are_equivalent() {
+        crate::shared::setup_log();
+
+        let server_addr = get_shared_server_addr().await;
+        let public_service = create_config_service_with_namespace(&server_addr, "public").await;
+        let empty_service = create_config_service_with_namespace(&server_addr, "").await;
+        let test_data = ConfigTestData::random();
+
+        publish_config(
+            &public_service,
+            test_data.data_id.clone(),
+            test_data.group.clone(),
+            test_data.content.clone(),
+            Some(test_data.content_type.clone()),
+        )
+        .await;
+
+        let response = empty_service
+            .get_config(test_data.data_id.clone(), test_data.group.clone())
+            .await
+            .expect("get_config with empty namespace should see the public config");
+        assert_eq!(response.content(), &test_data.content);
+        assert_eq!(response.namespace(), "");
+
+        // A listener registered through "" must match change pushes for the
+        // public namespace published through "public".
+        let listener = Arc::new(MockConfigListener::new());
+        empty_service
+            .add_listener(
+                test_data.data_id.clone(),
+                test_data.group.clone(),
+                listener.clone(),
+            )
+            .await
+            .expect("add_listener should succeed");
+
+        // add_listener registers the listen context asynchronously.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let updated_content = format!("{}-updated", test_data.content);
+        publish_config(
+            &public_service,
+            test_data.data_id.clone(),
+            test_data.group.clone(),
+            updated_content.clone(),
+            Some(test_data.content_type.clone()),
+        )
+        .await;
+
+        let notified = crate::shared::wait_until(50, Duration::from_millis(100), || async {
+            listener
+                .get_notifications()
+                .iter()
+                .any(|resp| resp.content() == updated_content.as_str())
+        })
+        .await;
+        assert!(
+            notified,
+            "listener via empty namespace should receive public config update"
+        );
+
+        let _ = empty_service
+            .remove_listener(test_data.data_id.clone(), test_data.group.clone(), listener)
+            .await;
+        cleanup_config(
+            &public_service,
+            test_data.data_id.clone(),
+            test_data.group.clone(),
+        )
+        .await;
     }
 
     /// Test: remove config.
