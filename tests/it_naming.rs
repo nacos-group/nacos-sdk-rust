@@ -38,13 +38,61 @@ mod naming_integration_tests {
 
     const PROPAGATION_WAIT: Duration = Duration::from_secs(2);
 
-    async fn create_naming_service(server_addr: String) -> NamingService {
-        let props = ClientProps::new().server_addr(server_addr).namespace("");
+    async fn create_naming_service_with_namespace(
+        server_addr: String,
+        namespace: &str,
+    ) -> NamingService {
+        let props = ClientProps::new()
+            .server_addr(server_addr)
+            .namespace(namespace);
 
         NamingServiceBuilder::new(props)
             .build()
             .await
             .expect("naming service build failed")
+    }
+
+    async fn create_naming_service(server_addr: String) -> NamingService {
+        create_naming_service_with_namespace(server_addr, "public").await
+    }
+
+    /// Test: `"public"` and `""` namespace aliases resolve to the same namespace.
+    #[tokio::test]
+    async fn test_public_and_empty_namespace_are_equivalent() {
+        let server_addr = get_shared_server_addr().await;
+        let public_service =
+            create_naming_service_with_namespace(server_addr.clone(), "public").await;
+        let empty_service = create_naming_service_with_namespace(server_addr, "").await;
+        let service_name = "test-namespace-alias-service".to_string();
+        let group = Some(constants::DEFAULT_GROUP.to_string());
+
+        let instance = ServiceInstanceBuilder::new()
+            .ip("127.0.0.1")
+            .port(9995)
+            .ephemeral(true)
+            .build();
+
+        public_service
+            .register_instance(service_name.clone(), group.clone(), instance.clone())
+            .await
+            .expect("register_instance failed");
+
+        tokio::time::sleep(PROPAGATION_WAIT).await;
+
+        let instances = empty_service
+            .get_all_instances(service_name.clone(), group.clone(), vec![], false)
+            .await
+            .expect("get_all_instances with empty namespace failed");
+        assert!(
+            instances
+                .iter()
+                .any(|instance| instance.ip() == "127.0.0.1" && instance.port() == 9995),
+            "instance registered via public namespace should be visible via empty namespace"
+        );
+
+        let _ = empty_service
+            .deregister_instance(service_name, group, instance)
+            .await;
     }
 
     #[tokio::test]

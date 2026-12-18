@@ -76,10 +76,17 @@ mod cache_integration_tests {
         path
     }
 
+    /// The namespace used in cache keys: the SDK canonicalizes the public
+    /// namespace alias `"public"` to `""`.
+    fn cache_key_namespace(namespace: &str) -> &str {
+        if namespace == "public" { "" } else { namespace }
+    }
+
     /// Removes a cache file for the given data_id, group, and namespace.
     fn remove_cache_file(server_addr: &str, data_id: &str, group: &str, namespace: &str) {
         let cache_dir = cache_dir_path(None, server_addr, namespace);
-        let cache_key = format!("{data_id}+_+{group}+_+{namespace}");
+        let key_namespace = cache_key_namespace(namespace);
+        let cache_key = format!("{data_id}+_+{group}+_+{key_namespace}");
         let cache_file = cache_dir.join(&cache_key);
         if cache_file.exists() {
             let _ = std::fs::remove_file(&cache_file);
@@ -557,7 +564,10 @@ mod cache_integration_tests {
         let test_group = "TEST_GROUP".to_string();
         let test_data_id = format!("no-disk-cache-test-{}", rand::random::<u32>());
         let test_content = "content that must not be persisted".to_string();
-        let cache_key = format!("{test_data_id}+_+{test_group}+_+{namespace}");
+        let cache_key = format!(
+            "{test_data_id}+_+{test_group}+_+{}",
+            cache_key_namespace(&namespace)
+        );
 
         // Publish the config first, so add_listener caches real content.
         {
